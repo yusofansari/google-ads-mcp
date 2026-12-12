@@ -192,7 +192,7 @@ def run_gaql_query(
     """
     Execute any GAQL (Google Ads Query Language) query.
     Use this for advanced queries not covered by other tools.
-    Returns raw field values; costs are in micros (divide by 1,000,000 for USD).
+    Returns raw field values; costs are in micros (divide by 1,000,000 for the account currency).
 
     Example:
       query: "SELECT campaign.name, metrics.clicks FROM campaign WHERE segments.date DURING LAST_7_DAYS ORDER BY metrics.clicks DESC LIMIT 10"
@@ -254,7 +254,7 @@ def get_account_performance(
 ) -> dict:
     """
     Get daily account-level performance metrics.
-    All cost values returned in USD (converted from micros).
+    All cost values are in the account's own currency (converted from micros).
     """
     s, e = _dates(start_date, end_date)
     q = f"""
@@ -1219,7 +1219,7 @@ def get_low_performing_keywords(
 ) -> dict:
     """
     Find keywords with high cost but low/zero conversions (wasteful spend).
-    min_cost: minimum spend in USD to include.
+    min_cost: minimum spend in the account's own currency to include.
     max_conversions: maximum conversions to flag as low-performing.
     """
     s, e = _dates(start_date, end_date)
@@ -1335,7 +1335,7 @@ def get_wasteful_search_terms(
 ) -> dict:
     """
     Find search terms with spend but zero conversions (candidates for negative keywords).
-    min_cost: minimum spend in USD.
+    min_cost: minimum spend in the account's own currency.
     """
     s, e = _dates(start_date, end_date)
     min_micros = int(min_cost * 1_000_000)
