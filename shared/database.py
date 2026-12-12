@@ -82,6 +82,121 @@ def init_db():
                 ON mcp_tokens(mcp_client_id, token_type);
             CREATE INDEX IF NOT EXISTS idx_sessions_code
                 ON auth_sessions(mcp_auth_code);
+
+            CREATE TABLE IF NOT EXISTS tool_calls (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                service         TEXT,
+                mcp_client_id   TEXT,
+                user_email      TEXT,
+                tool_name       TEXT,
+                arguments       TEXT,
+                status          TEXT,
+                error           TEXT,
+                duration_ms     INTEGER,
+                created_at      REAL DEFAULT (unixepoch())
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_tool_calls_service_time
+                ON tool_calls(service, created_at);
+
+            -- Optional answers from the "Connected" page shown after the
+            -- Google callback (2026-12-11): where the user found the
+            -- connector and whether they opted in to email updates.
+            CREATE TABLE IF NOT EXISTS connect_feedback (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                google_state     TEXT,
+                mcp_client_id    TEXT,
+                service          TEXT,
+                user_email       TEXT,
+                marketing_opt_in INTEGER DEFAULT 0,
+                source           TEXT,
+                source_other     TEXT,
+                created_at       REAL DEFAULT (unixepoch())
+            );
+
+            -- AI visibility check runs (shared/ai_visibility.py, behind
+            -- AI_VISIBILITY_ENABLED). cost_usd = reserve until the run reports.
+            CREATE TABLE IF NOT EXISTS ai_visibility_checks (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_email    TEXT,
+                mcp_client_id TEXT,
+                domain        TEXT,
+                brand         TEXT,
+                country       TEXT,
+                language      TEXT,
+                status        TEXT,   -- running | ok | failed | error | capped | unavailable
+                ref           TEXT,
+                host          TEXT,   -- ob (Outbloom) | ml (Marketing Labs)
+                check_id      TEXT,
+                poll_url      TEXT,
+                result_json   TEXT,
+                error         TEXT,
+                cost_usd      REAL,
+                duration_ms   INTEGER,
+                created_at    REAL DEFAULT (unixepoch()),
+                updated_at    REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_aivis_domain_time
+                ON ai_visibility_checks(domain, created_at);
+            CREATE INDEX IF NOT EXISTS idx_aivis_check_id
+                ON ai_visibility_checks(check_id);
+
+            CREATE TABLE IF NOT EXISTS ai_visibility_nudges (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                mcp_client_id TEXT,
+                kind          TEXT,   -- hint | launch
+                created_at    REAL DEFAULT (unixepoch())
+            );
+            CREATE INDEX IF NOT EXISTS idx_aivis_nudges
+                ON ai_visibility_nudges(mcp_client_id, kind, created_at);
+
+            CREATE TABLE IF NOT EXISTS ai_visibility_alerts (
+                month      TEXT,
+                threshold  INTEGER,
+                created_at REAL DEFAULT (unixepoch()),
+                PRIMARY KEY (month, threshold)
+            );
+
+            -- Opt-in emails (shared/emails.py): opt-outs and what was sent.
+            CREATE TABLE IF NOT EXISTS email_optouts (
+                email      TEXT PRIMARY KEY,
+                source     TEXT,
+                created_at REAL DEFAULT (unixepoch())
+            );
+            CREATE TABLE IF NOT EXISTS email_sends (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                email       TEXT,
+                kind        TEXT,     -- welcome | day3
+                status      TEXT,
+                provider_id TEXT,
+                error       TEXT,
+                created_at  REAL DEFAULT (unixepoch())
+            );
+
+            -- Google Ads write tools (google_ads/safe_writes.py, 2026-12-12):
+            -- every change is previewed first (status pending + one-time
+            -- confirm token) and only runs on a second call with that token.
+            -- before/after kept for the audit trail and the undo hint.
+            CREATE TABLE IF NOT EXISTS ads_changes (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                confirm_token TEXT UNIQUE,
+                mcp_client_id TEXT,
+                user_email    TEXT,
+                customer_id   TEXT,
+                tool_name     TEXT,
+                arguments     TEXT,
+                before_json   TEXT,
+                after_json    TEXT,
+                fingerprint   TEXT,
+                status        TEXT,   -- pending | executing | done | failed | stale | expired
+                error         TEXT,
+                result_json   TEXT,
+                created_at    REAL DEFAULT (unixepoch()),
+                expires_at    REAL,
+                executed_at   REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ads_changes_client_time
+                ON ads_changes(mcp_client_id, executed_at);
         """)
 
 
@@ -226,6 +341,19 @@ def revoke_tokens_for(mcp_client_id=None, token=None):
             )
 
 
+def log_tool_call(service, mcp_client_id, user_email, tool_name, arguments,
+                  status, error, duration_ms):
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO tool_calls
+               (service, mcp_client_id, user_email, tool_name, arguments,
+                status, error, duration_ms)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (service, mcp_client_id, user_email, tool_name, arguments,
+             status, error, duration_ms),
+        )
+
+
 def get_google_creds_by_mcp_token(mcp_access_token: str) -> dict | None:
     """Look up Google refresh token for an MCP access token."""
     row = get_mcp_token(mcp_access_token)
@@ -236,3 +364,18 @@ def get_google_creds_by_mcp_token(mcp_access_token: str) -> dict | None:
             "service": row.get("service"),
         }
     return None
+
+
+# --- Connect page feedback ---
+
+def save_connect_feedback(google_state, mcp_client_id, service, user_email,
+                          marketing_opt_in, source, source_other=None):
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO connect_feedback
+               (google_state, mcp_client_id, service, user_email,
+                marketing_opt_in, source, source_other)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (google_state, mcp_client_id, service, user_email,
+             1 if marketing_opt_in else 0, source, source_other),
+        )

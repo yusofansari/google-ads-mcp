@@ -22,9 +22,11 @@ from shared.config import (
     GOOGLE_AUTH_URI,
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
+    GOOGLE_AUTH_SCOPES,
     GOOGLE_SCOPES,
     GOOGLE_TOKEN_URI,
     BASE_URL,
+    google_client,
 )
 
 # Token lifetime
@@ -47,6 +49,8 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider):
         """
         self.service = service
         self.google_scopes = GOOGLE_SCOPES[service]
+        # Consent-screen scopes may add the email scope (see config.py).
+        self.google_auth_scopes = GOOGLE_AUTH_SCOPES.get(service, self.google_scopes)
         self.callback_url = f"{BASE_URL}/mcp/{service}/callback"
 
     # ── Client Registration ─────────────────────────────────────────
@@ -99,10 +103,10 @@ class GoogleOAuthProvider(OAuthAuthorizationServerProvider):
 
         # Build Google OAuth URL
         google_params = {
-            "client_id": GOOGLE_CLIENT_ID,
+            "client_id": google_client(self.service)[0],
             "redirect_uri": self.callback_url,
             "response_type": "code",
-            "scope": " ".join(self.google_scopes),
+            "scope": " ".join(self.google_auth_scopes),
             "state": google_state,
             "access_type": "offline",
             "prompt": "consent",

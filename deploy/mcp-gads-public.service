@@ -1,13 +1,16 @@
+# Example systemd unit. Assumes the repo is checked out at /opt/google-ads-mcp with a
+# virtualenv in .venv and a .env file (see .env.example), running as user "mcp".
+# Install: sudo cp deploy/mcp-gads-public.service /etc/systemd/system/ && sudo systemctl enable --now mcp-gads-public
 [Unit]
-Description=MCP Google Ads Public Server
+Description=Google Ads MCP server (/mcp/gads, port 8102)
 After=network.target
 
 [Service]
 Type=simple
-User=yusof
-WorkingDirectory=/home/yusof/mcp/MCP-Public
-EnvironmentFile=/home/yusof/mcp/MCP-Public/.env
-ExecStart=/home/yusof/mcp/MCP-Public/.venv/bin/python google_ads/run.py
+User=mcp
+WorkingDirectory=/opt/google-ads-mcp
+EnvironmentFile=/opt/google-ads-mcp/.env
+ExecStart=/opt/google-ads-mcp/.venv/bin/python google_ads/run.py
 Restart=always
 RestartSec=5
 

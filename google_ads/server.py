@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from datetime import datetime, timedelta
 from mcp.server.fastmcp import FastMCP
 
-from shared.config import GADS_DEVELOPER_TOKEN, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+from shared.config import GADS_DEVELOPER_TOKEN, google_client
 from shared.user_creds import get_current_google_refresh_token
 
 # ─── Configuration ───────────────────────────────────────────────────────────
@@ -26,10 +26,11 @@ from google.ads.googleads.errors import GoogleAdsException  # noqa: E402
 
 def _client(login_customer_id: str = "") -> GoogleAdsClient:
     refresh_token = get_current_google_refresh_token()
+    client_id, client_secret = google_client("gads")   # own client if configured
     cfg = {
         "developer_token": DEVELOPER_TOKEN,
-        "client_id": GOOGLE_CLIENT_ID,
-        "client_secret": GOOGLE_CLIENT_SECRET,
+        "client_id": client_id,
+        "client_secret": client_secret,
         "refresh_token": refresh_token,
         "use_proto_plus": True,
     }
@@ -38,8 +39,68 @@ def _client(login_customer_id: str = "") -> GoogleAdsClient:
     return GoogleAdsClient.load_from_dict(cfg)
 
 
-def _service():
-    return _client().get_service("GoogleAdsService")
+def _service(customer_id: str = ""):
+    return _client(_login_for(customer_id)).get_service("GoogleAdsService")
+
+
+# ─── Manager (MCC) routing (2026-12-12) ──────────────────────────────────────
+# Accounts under a manager are not "accessible" on their own: Google needs the
+# manager as login-customer-id. We find it once per user and account (cached).
+
+import hashlib as _hashlib  # noqa: E402
+import time as _time  # noqa: E402
+
+_ROUTE_TTL = 600
+_route_cache: dict = {}
+
+
+def _cache_key(kind: str, extra: str = "") -> str:
+    rt = get_current_google_refresh_token()
+    return kind + ":" + _hashlib.sha256(rt.encode()).hexdigest()[:24] + ":" + extra
+
+
+def _cached(key, fn):
+    hit = _route_cache.get(key)
+    if hit and hit[0] > _time.time():
+        return hit[1]
+    val = fn()
+    _route_cache[key] = (_time.time() + _ROUTE_TTL, val)
+    if len(_route_cache) > 5000:
+        _route_cache.clear()
+    return val
+
+
+def _direct_ids() -> list:
+    def load():
+        svc = _client().get_service("CustomerService")
+        return [rn.split("/")[-1] for rn in svc.list_accessible_customers().resource_names]
+    return _cached(_cache_key("direct"), load)
+
+
+def _login_for(customer_id: str) -> str:
+    """'' when the user reaches the account directly, else the manager to log in through."""
+    cid = (customer_id or "").replace("-", "").strip()
+    if not cid.isdigit():
+        return ""
+
+    def find():
+        direct = _direct_ids()
+        if cid in direct:
+            return ""
+        q = f"SELECT customer_client.id FROM customer_client WHERE customer_client.id = {cid}"
+        for mid in direct:
+            try:
+                rows = _client(mid).get_service("GoogleAdsService").search(customer_id=mid, query=q)
+                if any(True for _ in rows):
+                    return mid
+            except GoogleAdsException:
+                continue   # not a manager, closed or no access: try the next one
+        return ""
+    return _cached(_cache_key("login", cid), find)
+
+
+def _client_for(customer_id: str) -> GoogleAdsClient:
+    return _client(_login_for(customer_id))
 
 
 # ─── Utility helpers ─────────────────────────────────────────────────────────
@@ -102,7 +163,7 @@ def _query(gaql: str, customer_id: str = ""):
             "customer_id is required. Use get_accessible_customers to find your account IDs."
         )
     cid = customer_id.replace("-", "")
-    return _service().search(customer_id=cid, query=gaql)
+    return _service(cid).search(customer_id=cid, query=gaql)
 
 
 def _stream(gaql: str, customer_id: str = ""):
@@ -112,7 +173,7 @@ def _stream(gaql: str, customer_id: str = ""):
             "customer_id is required. Use get_accessible_customers to find your account IDs."
         )
     cid = customer_id.replace("-", "")
-    stream = _service().search_stream(customer_id=cid, query=gaql)
+    stream = _service(cid).search_stream(customer_id=cid, query=gaql)
     for batch in stream:
         yield from batch.results
 
@@ -238,14 +299,29 @@ def get_account_performance(
 @mcp.tool()
 def get_accessible_customers() -> dict:
     """
-    List all Google Ads customer IDs accessible with the current credentials.
-    Useful for MCC (Manager) accounts to discover child accounts.
+    List the Google Ads accounts the user can use: the accounts linked to their Google
+    login (customer_ids) plus, for each manager (MCC) account among them, the client
+    accounts under it (managed_accounts). Any of these IDs works as customer_id in the
+    other tools; accounts under a manager are reached through it automatically.
     """
-    client = _client()
-    customer_service = client.get_service("CustomerService")
-    response = customer_service.list_accessible_customers()
-    ids = [rn.split("/")[-1] for rn in response.resource_names]
-    return {"customer_ids": ids, "count": len(ids)}
+    ids = _direct_ids()
+    managed = []
+    q = """SELECT customer_client.id, customer_client.descriptive_name,
+                  customer_client.manager, customer_client.level, customer_client.status,
+                  customer_client.test_account
+           FROM customer_client WHERE customer_client.level > 0"""
+    for mid in ids:
+        try:
+            for row in _client(mid).get_service("GoogleAdsService").search(customer_id=mid, query=q):
+                cc = row.customer_client
+                managed.append({"customer_id": str(cc.id), "name": cc.descriptive_name,
+                                "manager": cc.manager, "status": _safe_enum(cc.status),
+                                "test_account": cc.test_account, "via_manager": mid})
+        except GoogleAdsException:
+            continue
+        if len(managed) >= 500:
+            break
+    return {"customer_ids": ids, "count": len(ids), "managed_accounts": managed}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1417,7 +1493,7 @@ def get_shared_negative_lists(
         WHERE shared_set.type = 'NEGATIVE_KEYWORDS'
             AND shared_set.status = 'ENABLED'
     """
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
+    cid = (customer_id or "").replace("-", "")
     lists = []
     for row in _query(q, cid):
         set_id = str(row.shared_set.id)
@@ -2520,7 +2596,7 @@ def get_recommendations(
     """
     where = ["recommendation.resource_name IS NOT NULL"]
     if campaign_id:
-        where.append(f"recommendation.campaign = 'customers/{(customer_id or CUSTOMER_ID).replace('-','')}/campaigns/{campaign_id}'")
+        where.append(f"recommendation.campaign = 'customers/{(customer_id or '').replace('-','')}/campaigns/{campaign_id}'")
 
     q = f"""
         SELECT
@@ -2767,310 +2843,454 @@ def get_top_competitors(
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-#  21. MUTATION / ACTION TOOLS
+#  21. MUTATION / ACTION TOOLS  (two-step guarded, 2026-12-12)
 # ═════════════════════════════════════════════════════════════════════════════
+#
+# Every write tool goes through google_ads/safe_writes.run_guarded: preview +
+# Google validate_only first, a one-time confirm_token, a re-check of the live
+# state before the real change, limits (half..double per budget/bid change,
+# 25 changes per connection per day) and an audit row in ads_changes.
+
+from google.protobuf import field_mask_pb2  # noqa: E402
+
+from google_ads import safe_writes as sw  # noqa: E402
+
+_MATCH_TYPES = ("BROAD", "PHRASE", "EXACT")
 
 
-@mcp.tool()
+def _status_plan(kind: str, ids: dict, target: str):
+    """Plan for pausing/enabling a campaign, ad group or keyword."""
+
+    def plan(client, cid):
+        if kind == "campaign":
+            cmp_id = sw.clean_id("campaign_id", ids["campaign_id"])
+            row = sw.first_row(client, cid, f"""
+                SELECT campaign.name, campaign.status, campaign_budget.amount_micros,
+                       customer.currency_code
+                FROM campaign WHERE campaign.id = {cmp_id}""")
+            if not row:
+                raise sw.Refuse(f"Campaign {cmp_id} not found in account {cid}.")
+            current = _safe_enum(row.campaign.status)
+            label = f"campaign «{row.campaign.name}» ({cmp_id})"
+            warnings = []
+            if target == "ENABLED":
+                warnings.append(
+                    f"The campaign starts serving ads and spending right away, with a daily "
+                    f"budget of {sw.money(row.campaign_budget.amount_micros)} "
+                    f"{row.customer.currency_code} (Google may spend up to 2x on a single day).")
+            else:
+                warnings.append("The campaign stops serving ads right away.")
+            service, method, req_type = "CampaignService", "mutate_campaigns", "MutateCampaignsRequest"
+            op = client.get_type("CampaignOperation")
+            obj = op.update
+            obj.resource_name = client.get_service(service).campaign_path(cid, cmp_id)
+            obj.status = getattr(client.enums.CampaignStatusEnum, target)
+            undo_tool = "enable_campaign" if target == "PAUSED" else "pause_campaign"
+            undo_args = {"campaign_id": cmp_id, "customer_id": cid}
+        elif kind == "ad_group":
+            ag_id = sw.clean_id("ad_group_id", ids["ad_group_id"])
+            row = sw.first_row(client, cid, f"""
+                SELECT ad_group.name, ad_group.status, campaign.name, campaign.status
+                FROM ad_group WHERE ad_group.id = {ag_id}""")
+            if not row:
+                raise sw.Refuse(f"Ad group {ag_id} not found in account {cid}.")
+            current = _safe_enum(row.ad_group.status)
+            label = f"ad group «{row.ad_group.name}» ({ag_id}) in campaign «{row.campaign.name}»"
+            warnings = ["Ads in this ad group start serving right away."
+                        if target == "ENABLED" else
+                        "Ads in this ad group stop serving right away."]
+            if target == "ENABLED" and _safe_enum(row.campaign.status) != "ENABLED":
+                warnings.append(f"Its campaign is {_safe_enum(row.campaign.status)}, so nothing "
+                                "serves until the campaign is enabled too.")
+            service, method, req_type = "AdGroupService", "mutate_ad_groups", "MutateAdGroupsRequest"
+            op = client.get_type("AdGroupOperation")
+            obj = op.update
+            obj.resource_name = client.get_service(service).ad_group_path(cid, ag_id)
+            obj.status = getattr(client.enums.AdGroupStatusEnum, target)
+            undo_tool = "enable_ad_group" if target == "PAUSED" else "pause_ad_group"
+            undo_args = {"ad_group_id": ag_id, "customer_id": cid}
+        else:  # keyword
+            ag_id = sw.clean_id("ad_group_id", ids["ad_group_id"])
+            kw_id = sw.clean_id("keyword_id", ids["keyword_id"])
+            row = sw.first_row(client, cid, f"""
+                SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type,
+                       ad_group_criterion.status, ad_group_criterion.negative,
+                       ad_group_criterion.type, ad_group.name, campaign.name
+                FROM ad_group_criterion
+                WHERE ad_group.id = {ag_id} AND ad_group_criterion.criterion_id = {kw_id}""")
+            if not row or _safe_enum(row.ad_group_criterion.type) != "KEYWORD" \
+                    or row.ad_group_criterion.negative:
+                raise sw.Refuse(f"Keyword {kw_id} not found in ad group {ag_id} "
+                                "(only positive keywords can be paused/enabled here).")
+            current = _safe_enum(row.ad_group_criterion.status)
+            label = (f"keyword «{row.ad_group_criterion.keyword.text}» "
+                     f"[{_safe_enum(row.ad_group_criterion.keyword.match_type)}] in ad group "
+                     f"«{row.ad_group.name}», campaign «{row.campaign.name}»")
+            warnings = []
+            service, method, req_type = ("AdGroupCriterionService", "mutate_ad_group_criteria",
+                                         "MutateAdGroupCriteriaRequest")
+            op = client.get_type("AdGroupCriterionOperation")
+            obj = op.update
+            obj.resource_name = client.get_service(service).ad_group_criterion_path(cid, ag_id, kw_id)
+            obj.status = getattr(client.enums.AdGroupCriterionStatusEnum, target)
+            undo_tool = "enable_keyword" if target == "PAUSED" else "pause_keyword"
+            undo_args = {"ad_group_id": ag_id, "keyword_id": kw_id, "customer_id": cid}
+
+        if current == "REMOVED":
+            raise sw.Refuse(f"The {label} is removed and cannot be changed.")
+        verb = "Pause" if target == "PAUSED" else "Enable"
+        summary = f"{verb} {label}."
+        if current == target:
+            return {"noop": True, "summary": f"The {label} is already {target}.",
+                    "before": {"status": current}}
+
+        op.update_mask = field_mask_pb2.FieldMask(paths=["status"])
+        return {
+            "summary": summary,
+            "before": {"status": current},
+            "after": {"status": target},
+            "warnings": warnings,
+            "fingerprint": {"status": current},
+            "execute": lambda vo: sw.mutate(client, cid, service, method, req_type, op, vo),
+            "undo": {"tool": undo_tool, "arguments": undo_args,
+                     "note": "Undo also needs the two-step confirmation."},
+        }
+
+    return plan
+
+
+@mcp.tool(annotations=sw.WRITE_ANNOTATIONS)
 def add_negative_keyword(
     campaign_id: str,
     keyword: str,
     match_type: str = "BROAD",
     customer_id: str = "",
+    confirm_token: str = "",
 ) -> dict:
     """
-    Add a negative keyword to a campaign.
-    match_type: BROAD, PHRASE, EXACT (default: BROAD).
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
+    Add a negative keyword to a campaign, so ads stop showing for searches that match it.
+    match_type: BROAD, PHRASE or EXACT (default BROAD: blocks every search that contains
+    all of its words, in any order).
     """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
+    args = {"campaign_id": campaign_id, "keyword": keyword, "match_type": match_type}
 
-    campaign_criterion_service = client.get_service("CampaignCriterionService")
-    operation = client.get_type("CampaignCriterionOperation")
-    criterion = operation.create
-    criterion.campaign = client.get_service("CampaignService").campaign_path(cid, campaign_id)
-    criterion.negative = True
-    criterion.keyword.text = keyword
-    criterion.keyword.match_type = getattr(client.enums.KeywordMatchTypeEnum, match_type, client.enums.KeywordMatchTypeEnum.BROAD)
+    def plan(client, cid):
+        cmp_id = sw.clean_id("campaign_id", campaign_id)
+        mt = (match_type or "").strip().upper()
+        if mt not in _MATCH_TYPES:
+            raise sw.Refuse("match_type must be BROAD, PHRASE or EXACT.")
+        text = " ".join((keyword or "").split())
+        if not text or len(text) > 80 or len(text.split()) > 10:
+            raise sw.Refuse("The keyword must be 1–80 characters and at most 10 words.")
+        row = sw.first_row(client, cid, f"SELECT campaign.name, campaign.status FROM campaign "
+                                        f"WHERE campaign.id = {cmp_id}")
+        if not row:
+            raise sw.Refuse(f"Campaign {cmp_id} not found in account {cid}.")
+        existing = sw.all_rows(client, cid, f"""
+            SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type
+            FROM campaign_criterion
+            WHERE campaign.id = {cmp_id} AND campaign_criterion.negative = TRUE
+              AND campaign_criterion.type = 'KEYWORD'""")
+        label = f"negative keyword «{text}» [{mt}] in campaign «{row.campaign.name}» ({cmp_id})"
+        for r in existing:
+            if r.campaign_criterion.keyword.text.lower() == text.lower() and \
+                    _safe_enum(r.campaign_criterion.keyword.match_type) == mt:
+                return {"noop": True, "summary": f"The {label} already exists.",
+                        "before": {"exists": True}}
 
-    response = campaign_criterion_service.mutate_campaign_criteria(
-        customer_id=cid, operations=[operation]
-    )
-    return {
-        "status": "success",
-        "resource_name": response.results[0].resource_name,
-        "keyword": keyword,
-        "match_type": match_type,
-        "campaign_id": campaign_id,
-    }
+        svc = client.get_service("CampaignCriterionService")
+        op = client.get_type("CampaignCriterionOperation")
+        c = op.create
+        c.campaign = client.get_service("CampaignService").campaign_path(cid, cmp_id)
+        c.negative = True
+        c.keyword.text = text
+        c.keyword.match_type = getattr(client.enums.KeywordMatchTypeEnum, mt)
+        warnings = ["Ads in this campaign stop showing for matching searches, including ones "
+                    "that may convert."]
+        if mt == "BROAD":
+            warnings.append("BROAD negative: blocks every search containing all these words.")
+
+        def execute(vo):
+            names = sw.mutate(client, cid, "CampaignCriterionService", "mutate_campaign_criteria",
+                              "MutateCampaignCriteriaRequest", op, vo)
+            return {"resource_name": names[0] if names else ""}
+
+        return {
+            "summary": f"Add {label}.",
+            "before": {"exists": False, "campaign_negatives": len(existing)},
+            "after": {"exists": True, "keyword": text, "match_type": mt},
+            "warnings": warnings,
+            "fingerprint": {"exists": False},
+            "execute": execute,
+            "undo": lambda result: {
+                "tool": "remove_negative_keyword",
+                "arguments": {"criterion_resource_name": result.get("resource_name"),
+                              "customer_id": cid},
+                "note": "Undo also needs the two-step confirmation."},
+        }
+
+    return sw.run_guarded("add_negative_keyword", args, customer_id, confirm_token, plan, _client_for)
 
 
-@mcp.tool()
+
+@mcp.tool(annotations=sw.WRITE_ANNOTATIONS)
 def remove_negative_keyword(
     criterion_resource_name: str,
     customer_id: str = "",
+    confirm_token: str = "",
 ) -> dict:
     """
-    Remove a negative keyword using its resource name.
-    Get the resource_name from get_negative_keywords tool.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
+    Remove a campaign-level negative keyword by its resource name
+    (from get_negative_keywords). Only negative keywords can be removed with this tool.
     """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
+    args = {"criterion_resource_name": criterion_resource_name}
 
-    campaign_criterion_service = client.get_service("CampaignCriterionService")
-    operation = client.get_type("CampaignCriterionOperation")
-    operation.remove = criterion_resource_name
+    def plan(client, cid):
+        rn = (criterion_resource_name or "").strip()
+        if not rn.startswith(f"customers/{cid}/campaignCriteria/") or "'" in rn:
+            raise sw.Refuse("criterion_resource_name must be a campaign criterion of this "
+                            "account, as returned by get_negative_keywords.")
+        row = sw.first_row(client, cid, f"""
+            SELECT campaign.id, campaign.name, campaign_criterion.negative,
+                   campaign_criterion.type, campaign_criterion.keyword.text,
+                   campaign_criterion.keyword.match_type
+            FROM campaign_criterion WHERE campaign_criterion.resource_name = '{rn}'""")
+        if not row:
+            return {"noop": True, "summary": "This negative keyword does not exist (already removed?).",
+                    "before": {"exists": False}}
+        if not row.campaign_criterion.negative or _safe_enum(row.campaign_criterion.type) != "KEYWORD":
+            raise sw.Refuse("This criterion is not a negative keyword; this tool only removes "
+                            "negative keywords.")
+        text = row.campaign_criterion.keyword.text
+        mt = _safe_enum(row.campaign_criterion.keyword.match_type)
+        op = client.get_type("CampaignCriterionOperation")
+        op.remove = rn
+        return {
+            "summary": f"Remove negative keyword «{text}» [{mt}] from campaign "
+                       f"«{row.campaign.name}» ({row.campaign.id}).",
+            "before": {"exists": True, "keyword": text, "match_type": mt},
+            "after": {"exists": False},
+            "warnings": ["Ads may start showing again for searches this keyword blocked."],
+            "fingerprint": {"exists": True, "keyword": text, "match_type": mt},
+            "execute": lambda vo: sw.mutate(client, cid, "CampaignCriterionService",
+                                            "mutate_campaign_criteria",
+                                            "MutateCampaignCriteriaRequest", op, vo),
+            "undo": {"tool": "add_negative_keyword",
+                     "arguments": {"campaign_id": str(row.campaign.id), "keyword": text,
+                                   "match_type": mt, "customer_id": cid},
+                     "note": "Undo also needs the two-step confirmation."},
+        }
 
-    campaign_criterion_service.mutate_campaign_criteria(
-        customer_id=cid, operations=[operation]
-    )
-    return {"status": "success", "removed": criterion_resource_name}
+    return sw.run_guarded("remove_negative_keyword", args, customer_id, confirm_token, plan, _client_for)
 
 
-@mcp.tool()
+
+@mcp.tool(annotations=sw.WRITE_ANNOTATIONS)
 def update_campaign_budget(
     campaign_id: str,
     new_daily_budget: float,
     customer_id: str = "",
+    confirm_token: str = "",
 ) -> dict:
     """
-    Update a campaign's daily budget.
-    new_daily_budget: new budget amount in USD (e.g., 50.00 for $50/day).
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
+    Change a campaign's daily budget.
+    new_daily_budget: the new daily amount in the ACCOUNT'S OWN CURRENCY (not USD), e.g. 50
+    means 50 EUR/day on a EUR account. One change may at most double or halve the budget.
+    If the budget is shared, every campaign using it changes too (shown in the preview).
     """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-    ga_service = client.get_service("GoogleAdsService")
+    args = {"campaign_id": campaign_id, "new_daily_budget": new_daily_budget}
 
-    # Find current budget resource
-    q = f"SELECT campaign.campaign_budget FROM campaign WHERE campaign.id = {campaign_id}"
-    budget_resource = None
-    for row in ga_service.search(customer_id=cid, query=q):
-        budget_resource = row.campaign.campaign_budget
+    def plan(client, cid):
+        cmp_id = sw.clean_id("campaign_id", campaign_id)
+        row = sw.first_row(client, cid, f"""
+            SELECT campaign.name, campaign.status, campaign.campaign_budget,
+                   campaign_budget.amount_micros, campaign_budget.explicitly_shared,
+                   campaign_budget.reference_count, campaign_budget.period,
+                   campaign_budget.total_amount_micros, customer.currency_code
+            FROM campaign WHERE campaign.id = {cmp_id}""")
+        if not row:
+            raise sw.Refuse(f"Campaign {cmp_id} not found in account {cid}.")
+        b = row.campaign_budget
+        cur = row.customer.currency_code
+        if b.total_amount_micros or _safe_enum(b.period) not in ("DAILY", ""):
+            raise sw.Refuse("This campaign uses a total (campaign-length) budget, not a daily one. "
+                            "Please change it in the Google Ads interface.")
+        old = b.amount_micros
+        new = sw.to_micros(new_daily_budget)
+        label = f"campaign «{row.campaign.name}» ({cmp_id})"
+        if new == old:
+            return {"noop": True, "summary": f"The daily budget of {label} is already "
+                                             f"{sw.money(old)} {cur}.",
+                    "before": {"daily_budget": sw.money(old), "currency": cur}}
+        sw.check_ratio("daily budget", old, new, cur)
 
-    if not budget_resource:
-        return {"status": "error", "error": f"Budget resource not found for campaign {campaign_id}"}
+        warnings = [f"Amounts are in the account currency ({cur}). Google may spend up to 2x "
+                    "the daily budget on a single day."]
+        if b.explicitly_shared:
+            names = [r.campaign.name for r in sw.all_rows(client, cid, f"""
+                SELECT campaign.name FROM campaign
+                WHERE campaign.campaign_budget = '{row.campaign.campaign_budget}'
+                  AND campaign.status != 'REMOVED'""")]
+            warnings.append(f"Shared budget: this also changes {len(names)} campaign(s): "
+                            + ", ".join(names[:20]))
+        if _safe_enum(row.campaign.status) == "ENABLED":
+            warnings.append("The campaign is running, so the new budget applies right away.")
 
-    budget_service = client.get_service("CampaignBudgetService")
-    operation = client.get_type("CampaignBudgetOperation")
-    budget = operation.update
-    budget.resource_name = budget_resource
-    budget.amount_micros = int(new_daily_budget * 1_000_000)
+        op = client.get_type("CampaignBudgetOperation")
+        op.update.resource_name = row.campaign.campaign_budget
+        op.update.amount_micros = new
+        op.update_mask = field_mask_pb2.FieldMask(paths=["amount_micros"])
+        return {
+            "summary": f"Change the daily budget of {label} from {sw.money(old)} {cur} "
+                       f"to {sw.money(new)} {cur}.",
+            "before": {"daily_budget": sw.money(old), "currency": cur},
+            "after": {"daily_budget": sw.money(new), "currency": cur},
+            "warnings": warnings,
+            "fingerprint": {"budget": row.campaign.campaign_budget, "amount_micros": old},
+            "execute": lambda vo: sw.mutate(client, cid, "CampaignBudgetService",
+                                            "mutate_campaign_budgets",
+                                            "MutateCampaignBudgetsRequest", op, vo),
+            "undo": {"tool": "update_campaign_budget",
+                     "arguments": {"campaign_id": cmp_id, "new_daily_budget": sw.money(old),
+                                   "customer_id": cid},
+                     "note": "Undo also needs the two-step confirmation."},
+        }
 
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("amount_micros")
-    operation.update_mask.CopyFrom(field_mask)
-
-    budget_service.mutate_campaign_budgets(customer_id=cid, operations=[operation])
-    return {
-        "status": "success",
-        "campaign_id": campaign_id,
-        "new_daily_budget": new_daily_budget,
-    }
-
-
-@mcp.tool()
-def pause_campaign(
-    campaign_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Pause a campaign.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    campaign_service = client.get_service("CampaignService")
-    operation = client.get_type("CampaignOperation")
-    campaign = operation.update
-    campaign.resource_name = campaign_service.campaign_path(cid, campaign_id)
-    campaign.status = client.enums.CampaignStatusEnum.PAUSED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    campaign_service.mutate_campaigns(customer_id=cid, operations=[operation])
-    return {"status": "success", "campaign_id": campaign_id, "new_status": "PAUSED"}
-
-
-@mcp.tool()
-def enable_campaign(
-    campaign_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Enable (unpause) a campaign.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    campaign_service = client.get_service("CampaignService")
-    operation = client.get_type("CampaignOperation")
-    campaign = operation.update
-    campaign.resource_name = campaign_service.campaign_path(cid, campaign_id)
-    campaign.status = client.enums.CampaignStatusEnum.ENABLED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    campaign_service.mutate_campaigns(customer_id=cid, operations=[operation])
-    return {"status": "success", "campaign_id": campaign_id, "new_status": "ENABLED"}
+    return sw.run_guarded("update_campaign_budget", args, customer_id, confirm_token, plan, _client_for)
 
 
-@mcp.tool()
-def pause_ad_group(
-    ad_group_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Pause an ad group.
 
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    ad_group_service = client.get_service("AdGroupService")
-    operation = client.get_type("AdGroupOperation")
-    ad_group = operation.update
-    ad_group.resource_name = ad_group_service.ad_group_path(cid, ad_group_id)
-    ad_group.status = client.enums.AdGroupStatusEnum.PAUSED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    ad_group_service.mutate_ad_groups(customer_id=cid, operations=[operation])
-    return {"status": "success", "ad_group_id": ad_group_id, "new_status": "PAUSED"}
+def _make_status_tool(name: str, kind: str, target: str, doc: str, id_params: tuple):
+    """Register pause/enable tools with explicit parameters (FastMCP reads the signature)."""
+    if id_params == ("campaign_id",):
+        def tool(campaign_id: str, customer_id: str = "", confirm_token: str = "") -> dict:
+            ids = {"campaign_id": campaign_id}
+            return sw.run_guarded(name, ids, customer_id, confirm_token,
+                                  _status_plan(kind, ids, target), _client_for)
+    elif id_params == ("ad_group_id",):
+        def tool(ad_group_id: str, customer_id: str = "", confirm_token: str = "") -> dict:
+            ids = {"ad_group_id": ad_group_id}
+            return sw.run_guarded(name, ids, customer_id, confirm_token,
+                                  _status_plan(kind, ids, target), _client_for)
+    else:
+        def tool(ad_group_id: str, keyword_id: str, customer_id: str = "",
+                 confirm_token: str = "") -> dict:
+            ids = {"ad_group_id": ad_group_id, "keyword_id": keyword_id}
+            return sw.run_guarded(name, ids, customer_id, confirm_token,
+                                  _status_plan(kind, ids, target), _client_for)
+    tool.__name__ = name
+    tool.__doc__ = doc
+    return mcp.tool(name=name, annotations=sw.WRITE_ANNOTATIONS)(tool)
 
 
-@mcp.tool()
-def enable_ad_group(
-    ad_group_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Enable (unpause) an ad group.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    ad_group_service = client.get_service("AdGroupService")
-    operation = client.get_type("AdGroupOperation")
-    ad_group = operation.update
-    ad_group.resource_name = ad_group_service.ad_group_path(cid, ad_group_id)
-    ad_group.status = client.enums.AdGroupStatusEnum.ENABLED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    ad_group_service.mutate_ad_groups(customer_id=cid, operations=[operation])
-    return {"status": "success", "ad_group_id": ad_group_id, "new_status": "ENABLED"}
+pause_campaign = _make_status_tool(
+    "pause_campaign", "campaign", "PAUSED", "Pause a campaign (it stops serving ads).",
+    ("campaign_id",))
+enable_campaign = _make_status_tool(
+    "enable_campaign", "campaign", "ENABLED",
+    "Enable (unpause) a campaign (it starts serving ads and spending).", ("campaign_id",))
+pause_ad_group = _make_status_tool(
+    "pause_ad_group", "ad_group", "PAUSED", "Pause an ad group.", ("ad_group_id",))
+enable_ad_group = _make_status_tool(
+    "enable_ad_group", "ad_group", "ENABLED", "Enable (unpause) an ad group.", ("ad_group_id",))
+pause_keyword = _make_status_tool(
+    "pause_keyword", "keyword", "PAUSED", "Pause a keyword in an ad group.",
+    ("ad_group_id", "keyword_id"))
+enable_keyword = _make_status_tool(
+    "enable_keyword", "keyword", "ENABLED", "Enable (unpause) a keyword in an ad group.",
+    ("ad_group_id", "keyword_id"))
 
 
-@mcp.tool()
-def pause_keyword(
-    ad_group_id: str,
-    keyword_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Pause a keyword in an ad group.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    criterion_service = client.get_service("AdGroupCriterionService")
-    operation = client.get_type("AdGroupCriterionOperation")
-    criterion = operation.update
-    criterion.resource_name = criterion_service.ad_group_criterion_path(cid, ad_group_id, keyword_id)
-    criterion.status = client.enums.AdGroupCriterionStatusEnum.PAUSED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    criterion_service.mutate_ad_group_criteria(customer_id=cid, operations=[operation])
-    return {"status": "success", "ad_group_id": ad_group_id, "keyword_id": keyword_id, "new_status": "PAUSED"}
-
-
-@mcp.tool()
-def enable_keyword(
-    ad_group_id: str,
-    keyword_id: str,
-    customer_id: str = "",
-) -> dict:
-    """
-    Enable (unpause) a keyword in an ad group.
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
-    """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
-
-    criterion_service = client.get_service("AdGroupCriterionService")
-    operation = client.get_type("AdGroupCriterionOperation")
-    criterion = operation.update
-    criterion.resource_name = criterion_service.ad_group_criterion_path(cid, ad_group_id, keyword_id)
-    criterion.status = client.enums.AdGroupCriterionStatusEnum.ENABLED
-
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("status")
-    operation.update_mask.CopyFrom(field_mask)
-
-    criterion_service.mutate_ad_group_criteria(customer_id=cid, operations=[operation])
-    return {"status": "success", "ad_group_id": ad_group_id, "keyword_id": keyword_id, "new_status": "ENABLED"}
-
-
-@mcp.tool()
+@mcp.tool(annotations=sw.WRITE_ANNOTATIONS)
 def adjust_keyword_bid(
     ad_group_id: str,
     keyword_id: str,
     new_bid: float,
     customer_id: str = "",
+    confirm_token: str = "",
 ) -> dict:
     """
-    Adjust the CPC bid for a keyword.
-    new_bid: new bid amount in USD (e.g., 2.50 for $2.50).
-
-    ⚠️ CAUTION: This modifies your Google Ads account.
+    Set the max CPC bid of a keyword (Manual CPC campaigns only; with automated bidding
+    Google ignores keyword bids, so the tool refuses).
+    new_bid: amount in the ACCOUNT'S OWN CURRENCY (not USD). One change may at most double
+    or halve the current bid.
     """
-    client = _client()
-    cid = (customer_id or CUSTOMER_ID).replace("-", "")
+    args = {"ad_group_id": ad_group_id, "keyword_id": keyword_id, "new_bid": new_bid}
 
-    criterion_service = client.get_service("AdGroupCriterionService")
-    operation = client.get_type("AdGroupCriterionOperation")
-    criterion = operation.update
-    criterion.resource_name = criterion_service.ad_group_criterion_path(cid, ad_group_id, keyword_id)
-    criterion.cpc_bid_micros = int(new_bid * 1_000_000)
+    def plan(client, cid):
+        ag_id = sw.clean_id("ad_group_id", ad_group_id)
+        kw_id = sw.clean_id("keyword_id", keyword_id)
+        row = sw.first_row(client, cid, f"""
+            SELECT ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type,
+                   ad_group_criterion.type, ad_group_criterion.negative,
+                   ad_group_criterion.cpc_bid_micros,
+                   ad_group_criterion.effective_cpc_bid_micros,
+                   ad_group.name, ad_group.cpc_bid_micros, campaign.name,
+                   campaign.bidding_strategy_type, customer.currency_code
+            FROM ad_group_criterion
+            WHERE ad_group.id = {ag_id} AND ad_group_criterion.criterion_id = {kw_id}""")
+        if not row or _safe_enum(row.ad_group_criterion.type) != "KEYWORD" \
+                or row.ad_group_criterion.negative:
+            raise sw.Refuse(f"Keyword {kw_id} not found in ad group {ag_id}.")
+        strategy = _safe_enum(row.campaign.bidding_strategy_type)
+        if strategy != "MANUAL_CPC":
+            raise sw.Refuse(f"Campaign «{row.campaign.name}» uses {strategy} bidding; Google "
+                            "ignores keyword bids there, so nothing would change.")
+        cur = row.customer.currency_code
+        crit = row.ad_group_criterion
+        own = crit.cpc_bid_micros
+        old = crit.effective_cpc_bid_micros or own or row.ad_group.cpc_bid_micros
+        new = sw.to_micros(new_bid)
+        label = (f"keyword «{crit.keyword.text}» [{_safe_enum(crit.keyword.match_type)}] in "
+                 f"ad group «{row.ad_group.name}», campaign «{row.campaign.name}»")
+        if new == own:
+            return {"noop": True, "summary": f"The bid of {label} is already {sw.money(own)} {cur}.",
+                    "before": {"max_cpc": sw.money(own), "currency": cur}}
+        sw.check_ratio("max CPC bid", old, new, cur)
 
-    field_mask = client.get_type("FieldMask")
-    field_mask.paths.append("cpc_bid_micros")
-    operation.update_mask.CopyFrom(field_mask)
+        op = client.get_type("AdGroupCriterionOperation")
+        op.update.resource_name = client.get_service("AdGroupCriterionService") \
+            .ad_group_criterion_path(cid, ag_id, kw_id)
+        op.update.cpc_bid_micros = new
+        op.update_mask = field_mask_pb2.FieldMask(paths=["cpc_bid_micros"])
+        undo = {"tool": "adjust_keyword_bid",
+                "arguments": {"ad_group_id": ag_id, "keyword_id": kw_id,
+                              "new_bid": sw.money(old), "customer_id": cid},
+                "note": "Undo also needs the two-step confirmation."}
+        if not own:
+            undo["note"] += (" The keyword had no bid of its own before (it used the ad group "
+                             "default), so undo sets the same amount on the keyword.")
+        return {
+            "summary": f"Change the max CPC of {label} from {sw.money(old)} {cur} "
+                       f"to {sw.money(new)} {cur}.",
+            "before": {"max_cpc": sw.money(old), "currency": cur,
+                       "source": "keyword" if own else "ad group default"},
+            "after": {"max_cpc": sw.money(new), "currency": cur},
+            "warnings": [f"Amounts are in the account currency ({cur})."],
+            "fingerprint": {"cpc_bid_micros": own, "strategy": strategy},
+            "execute": lambda vo: sw.mutate(client, cid, "AdGroupCriterionService",
+                                            "mutate_ad_group_criteria",
+                                            "MutateAdGroupCriteriaRequest", op, vo),
+            "undo": undo,
+        }
 
-    criterion_service.mutate_ad_group_criteria(customer_id=cid, operations=[operation])
-    return {
-        "status": "success",
-        "ad_group_id": ad_group_id,
-        "keyword_id": keyword_id,
-        "new_bid": new_bid,
-    }
+    return sw.run_guarded("adjust_keyword_bid", args, customer_id, confirm_token, plan, _client_for)
+
+
+
+# Every write tool's description ends with the two-step rules (added after
+# registration, because FastMCP reads the description when the tool is made).
+for _name in ("add_negative_keyword", "remove_negative_keyword", "update_campaign_budget",
+              "pause_campaign", "enable_campaign", "pause_ad_group", "enable_ad_group",
+              "pause_keyword", "enable_keyword", "adjust_keyword_bid"):
+    _t = mcp._tool_manager.get_tool(_name)
+    _t.description = (_t.description or "").rstrip() + "\n\n" + sw.WRITE_DOC
+
+# Everything else only reads (GAQL search cannot change an account).
+from mcp.types import ToolAnnotations as _TA  # noqa: E402
+for _t in mcp._tool_manager.list_tools():
+    if _t.annotations is None:
+        _t.annotations = _TA(readOnlyHint=True, openWorldHint=True)
 
 
 # ═════════════════════════════════════════════════════════════════════════════

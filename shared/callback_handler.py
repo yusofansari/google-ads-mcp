@@ -3,6 +3,10 @@
 After the user authorizes on Google, Google redirects here.
 We exchange the code for tokens, store them, and redirect back to
 Claude.ai with an MCP authorization code.
+
+Hosted SaveYourClicks connectors show an optional "Connected" page first
+(shared/connect_page.py, loaded only when that file exists, see
+shared/optional.py); without it the callback redirects straight back.
 """
 
 import secrets
@@ -13,10 +17,11 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, JSONResponse
 
 from shared import database as db
-from shared.config import GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_TOKEN_URI
+from shared.config import GOOGLE_TOKEN_URI, google_client
+from shared.optional import load
 
 
-async def handle_google_callback(request: Request, callback_url: str) -> RedirectResponse | JSONResponse:
+async def handle_google_callback(request: Request, callback_url: str):
     """Process the Google OAuth callback.
 
     Args:
@@ -41,14 +46,15 @@ async def handle_google_callback(request: Request, callback_url: str) -> Redirec
     if not session:
         return JSONResponse({"error": "invalid state"}, status_code=400)
 
-    # Exchange Google auth code for tokens
+    # Exchange Google auth code for tokens (with this service's OAuth client)
+    client_id, client_secret = google_client(session.get("service"))
     async with httpx.AsyncClient() as client:
         resp = await client.post(
             GOOGLE_TOKEN_URI,
             data={
                 "code": code,
-                "client_id": GOOGLE_CLIENT_ID,
-                "client_secret": GOOGLE_CLIENT_SECRET,
+                "client_id": client_id,
+                "client_secret": client_secret,
                 "redirect_uri": callback_url,
                 "grant_type": "authorization_code",
             },
@@ -87,14 +93,29 @@ async def handle_google_callback(request: Request, callback_url: str) -> Redirec
         user_email=user_email,
     )
 
-    # Redirect back to Claude.ai with the MCP auth code
+    # Hand back to the MCP client (Claude.ai, Cursor, ...) with the MCP auth
+    # code: first the optional "Connected" page when that add-on is installed
+    # (it returns None when time is short), else straight away.
+    final_url = _final_redirect_url(session, mcp_auth_code)
+
+    connect_page = load("connect_page")
+    if connect_page is not None:
+        try:
+            page = connect_page.after_callback(session, state, user_email, final_url,
+                                               callback_url)
+        except Exception:
+            page = None  # never block a login on the optional page
+        if page is not None:
+            return page
+    return RedirectResponse(url=final_url, status_code=302)
+
+
+def _final_redirect_url(session: dict, mcp_auth_code: str) -> str:
+    """The redirect back to the MCP client, exactly as before 2026-12-11."""
     redirect_uri = session["redirect_uri"]
     params = {"code": mcp_auth_code}
     if session.get("mcp_state"):
         params["state"] = session["mcp_state"]
-
     separator = "&" if "?" in redirect_uri else "?"
-    return RedirectResponse(
-        url=f"{redirect_uri}{separator}{urllib.parse.urlencode(params)}",
-        status_code=302,
-    )
+    return f"{redirect_uri}{separator}{urllib.parse.urlencode(params)}"
+
