@@ -2,7 +2,7 @@
 
 **Free hosted Google Ads MCP connector for Claude, ChatGPT, Grok Build (formerly Cursor), VS Code, Codex and any MCP client, plus the open-source Python server behind it.** Analyze campaigns, keywords and search terms in plain language, make guarded changes (pause and enable, budgets, bids, negative keywords) that you confirm first, work across manager (MCC) accounts, and run a free check of how often ChatGPT mentions your site.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Free hosted connector](https://img.shields.io/badge/Hosted_connector-Free-22c55e)](https://saveyourclicks.com/mcp/google-ads/) [![Free AI visibility check](https://img.shields.io/badge/AI_visibility_check-Free-8b5cf6)](#free-ai-visibility-check-hosted-connector) [![MCP: Streamable HTTP + OAuth 2.1](https://img.shields.io/badge/MCP-Streamable_HTTP_%2B_OAuth_2.1-3b82f6)](https://modelcontextprotocol.io/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Free hosted connector](https://img.shields.io/badge/Hosted_connector-Free-22c55e)](https://saveyourclicks.com/mcp/google-ads/) [![Free AI visibility check](https://img.shields.io/badge/AI_visibility_check-Free-8b5cf6)](#free-ai-visibility-check-hosted-connector) [![MCP: Streamable HTTP + OAuth 2.1](https://img.shields.io/badge/MCP-Streamable_HTTP_%2B_OAuth_2.1-3b82f6)](https://modelcontextprotocol.io/) [![yusofansari/google-ads-mcp MCP server](https://glama.ai/mcp/servers/yusofansari/google-ads-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yusofansari/google-ads-mcp)
 
 | Connector | One-click install |
 |---|---|
@@ -22,6 +22,8 @@ Ask *"which search terms are wasting budget?"*, *"which campaigns are limited by
 - [Privacy and security](#privacy-and-security)
 - [Hosted or self-hosted?](#hosted-or-self-hosted)
 - [Self-host quick start](#self-host-quick-start)
+- [Run locally over stdio (Docker or Python)](#run-locally-over-stdio-docker-or-python)
+- [Glama](#glama)
 - [FAQ](#faq)
 - [Related servers](#related-servers)
 
@@ -463,13 +465,53 @@ python tests/test_annotations.py --env .env     # titles and read/write annotati
 **Layout**
 
 ```
-google_ads/   Google Ads server: tools (server.py), guarded writes (safe_writes.py), entry point (run.py)
+google_ads/   Google Ads server: tools (server.py), guarded writes (safe_writes.py), HTTP entry point (run.py), stdio entry point (stdio.py)
 shared/       OAuth 2.1 provider, Google callback, SQLite token store, annotations, tool-call log, config
 deploy/       systemd and nginx examples
 tests/        annotation checks
 ```
 
 **How it works:** the server is built on FastMCP (MCP Python SDK) and the official `google-ads` client library. It acts as an OAuth 2.1 authorization server for your AI client (dynamic client registration, PKCE) and hands the user on to Google's consent screen. Google tokens stay on the server; the client only gets its own MCP token. Each tool call uses the signed-in user's Google token and your developer token to query the Google Ads API and returns the result directly.
+
+## Run locally over stdio (Docker or Python)
+
+For MCP clients that start a local process instead of connecting to a URL. This mode has no OAuth server and no web host: it uses one Google account, given as a refresh token. Without any Google settings the server still starts and lists its 60 tools, so you can inspect it first.
+
+```bash
+docker build -t google-ads-mcp .
+docker run -i --rm \
+  -e GOOGLE_CLIENT_ID=... -e GOOGLE_CLIENT_SECRET=... -e GOOGLE_REFRESH_TOKEN=... -e GADS_DEVELOPER_TOKEN=... \
+  google-ads-mcp
+
+# or without Docker, after pip install -r requirements.txt
+python google_ads/stdio.py
+```
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | to call tools | An OAuth client of your own (Google Cloud project with the Google Ads API enabled) |
+| `GOOGLE_REFRESH_TOKEN` | to call tools | A refresh token of that client with the scope `https://www.googleapis.com/auth/adwords`. One way to get it: add `https://developers.google.com/oauthplayground` as a redirect URI of the client, then use the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) with "Use your own OAuth credentials" |
+| `GADS_DEVELOPER_TOKEN` | yes | Your Google Ads API developer token |
+
+Client configuration (Claude Desktop, Cursor and others use the same shape):
+
+```json
+{
+  "mcpServers": {
+    "google-ads-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GOOGLE_CLIENT_ID", "-e", "GOOGLE_CLIENT_SECRET", "-e", "GOOGLE_REFRESH_TOKEN", "-e", "GADS_DEVELOPER_TOKEN", "google-ads-mcp"],
+      "env": { "GOOGLE_CLIENT_ID": "...", "GOOGLE_CLIENT_SECRET": "...", "GOOGLE_REFRESH_TOKEN": "...", "GADS_DEVELOPER_TOKEN": "..." }
+    }
+  }
+}
+```
+
+## Glama
+
+[![yusofansari/google-ads-mcp MCP server](https://glama.ai/mcp/servers/yusofansari/google-ads-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yusofansari/google-ads-mcp)
+
+This server is listed on [Glama](https://glama.ai/mcp/servers/yusofansari/google-ads-mcp). The listing lets you browse its tools, check its quality score and try it in the browser with the [MCP Inspector](https://glama.ai/mcp/inspector) before you install anything. The free hosted version is listed there as well: [SaveYourClicks Google Ads](https://glama.ai/mcp/connectors/com.saveyourclicks/google-ads).
 
 ## FAQ
 
