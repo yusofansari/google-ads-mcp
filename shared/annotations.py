@@ -220,6 +220,26 @@ TITLES = {
     "check_ai_visibility": "Check AI Visibility (ChatGPT)",
 }
 
+# Consolidated tools (shared/tool_design.py, 2026-12-14). The tools they replace stay
+# callable by name but are no longer listed; their titles above are kept for them.
+TITLES.update({
+    "get_performance_breakdown": "Get Performance Breakdown",        # gsc + gads
+    "get_search_type_performance": "Get Search Type Performance",
+    "get_query_changes": "Get Query Changes",
+    "get_traffic_acquisition": "Get Traffic Acquisition",
+    "get_pages_report": "Get Pages Report",
+    "get_audience_breakdown": "Get Audience Breakdown",
+    "get_traffic_by_time": "Get Traffic by Time",
+    "get_event_breakdown": "Get Event Breakdown",
+    "get_ecommerce_report": "Get E-commerce Report",
+    "get_realtime_breakdown": "Get Real-time Breakdown",
+    "get_audience_performance": "Get Audience Performance",
+    "get_auction_insights": "Get Auction Insights",
+})
+# "get_conversions" exists in GA4 (by date) and Google Ads (grouped): one neutral title.
+TITLES.setdefault("get_conversions", "Get Conversions")
+
+
 TITLE_OVERRIDES = {
     "gsc": {
         "submit_sitemap": "Submit Sitemap (Search Console Link)",

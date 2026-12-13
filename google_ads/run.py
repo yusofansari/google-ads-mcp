@@ -13,7 +13,7 @@ from shared.database import init_db
 from shared.google_oauth_provider import GoogleOAuthProvider
 from shared.callback_handler import handle_google_callback
 from shared.optional import load
-from shared import annotations
+from shared import annotations, tool_design
 from shared.tool_logging import create_logging_middleware
 from shared.asgi_wrapper import create_app
 
@@ -37,6 +37,7 @@ if help_tool:
     help_tool.apply_help(server.mcp, "Google Ads")
 if ai_visibility:
     ai_visibility.install(server.mcp, "gads")   # no-op unless AI_VISIBILITY_ENABLED=1
+tool_design.apply(server.mcp, SERVICE)   # consolidated tools, parameter docs, descriptions
 annotations.apply(server.mcp, SERVICE)   # last: title + read/write hints on every tool
 
 # Configure MCP with OAuth

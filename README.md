@@ -6,7 +6,7 @@
 
 | Connector | One-click install |
 |---|---|
-| **Google Ads** (`/mcp/gads`, 62 tools) | [![Add to Claude](https://img.shields.io/badge/Claude-Add_connector-D97757?style=for-the-badge&logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=SaveYourClicks%20Google%20Ads&connectorUrl=https%3A%2F%2Fsaveyourclicks.com%2Fmcp%2Fgads%3Fvia%3Dgithub) [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=saveyourclicks-gads&config=eyJ1cmwiOiJodHRwczovL3NhdmV5b3VyY2xpY2tzLmNvbS9tY3AvZ2Fkcz92aWE9Z2l0aHViIn0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522saveyourclicks-gads%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fsaveyourclicks.com%252Fmcp%252Fgads%253Fvia%253Dgithub%2522%257D) [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_Server-24bfa5?style=for-the-badge)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522saveyourclicks-gads%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fsaveyourclicks.com%252Fmcp%252Fgads%253Fvia%253Dgithub%2522%257D) |
+| **Google Ads** (`/mcp/gads`, 49 tools) | [![Add to Claude](https://img.shields.io/badge/Claude-Add_connector-D97757?style=for-the-badge&logo=claude&logoColor=white)](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=SaveYourClicks%20Google%20Ads&connectorUrl=https%3A%2F%2Fsaveyourclicks.com%2Fmcp%2Fgads%3Fvia%3Dgithub) [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=saveyourclicks-gads&config=eyJ1cmwiOiJodHRwczovL3NhdmV5b3VyY2xpY2tzLmNvbS9tY3AvZ2Fkcz92aWE9Z2l0aHViIn0%3D) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522saveyourclicks-gads%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fsaveyourclicks.com%252Fmcp%252Fgads%253Fvia%253Dgithub%2522%257D) [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_Server-24bfa5?style=for-the-badge)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522saveyourclicks-gads%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fsaveyourclicks.com%252Fmcp%252Fgads%253Fvia%253Dgithub%2522%257D) |
 
 Ask *"which search terms are wasting budget?"*, *"which campaigns are limited by budget?"* or *"add 'free' as a negative keyword to my brand campaign"* and get answers, and previewed changes, straight from your own Google Ads account. No API keys, no developer token, no scripts.
 
@@ -31,7 +31,7 @@ Ask *"which search terms are wasting budget?"*, *"which campaigns are limited by
 
 - **Free hosted connector, nothing to install.** Paste a URL into your AI client and sign in with Google. No API key, no Google Ads developer token, no Google Cloud project.
 - **Works with any MCP client** that supports remote servers: Claude (web, Desktop, mobile, Claude Code), ChatGPT, Grok Build (formerly Cursor), VS Code with GitHub Copilot, Codex, Grok, Devin, Kilo Code, Cline, Zed and more.
-- **52 read tools** for campaigns, ad groups, ads, keywords, Quality Score, search terms, negatives, locations, devices, demographics, hours and days, conversions, bidding, landing pages, audiences, change history, recommendations and Auction Insights, plus raw **GAQL** for anything else.
+- **39 read tools** for campaigns, ad groups, ads, keywords, Quality Score, search terms, negatives, locations, devices, demographics, hours and days, conversions, bidding, landing pages, audiences, change history, recommendations and Auction Insights, plus raw **GAQL** for anything else.
 - **10 guarded write tools:** pause and enable campaigns, ad groups and keywords, change a daily budget, adjust a keyword bid, add or remove a negative keyword. Every change is previewed, validated by Google and made only after your yes.
 - **Manager (MCC) accounts:** client accounts under a manager are reached automatically.
 - **Free AI visibility check** (hosted only): how often ChatGPT mentions and cites your site when it answers real buyer questions.
@@ -44,7 +44,7 @@ Paste this URL into your AI client:
 
 | Connector | URL | Google scope | Tools (hosted) |
 |---|---|---|---|
-| Google Ads | `https://saveyourclicks.com/mcp/gads?via=github` | `adwords` | 62 (52 read, 10 write) |
+| Google Ads | `https://saveyourclicks.com/mcp/gads?via=github` | `adwords` | 49 (39 read, 10 write) |
 
 It uses Streamable HTTP and OAuth 2.1 with dynamic client registration, so every client below only needs the URL; the first connection opens Google sign-in, where you pick the Google account that has access to your Google Ads accounts. The examples use the server name `saveyourclicks-gads`.
 
@@ -212,6 +212,8 @@ The free check measures ChatGPT only. To track every AI engine over time (ChatGP
 
 Every tool carries a human title and MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so clients such as Claude and ChatGPT can tell read tools from write tools and ask you before a write. Tools take a `customer_id` (use `get_accessible_customers` to find it); amounts are in the account's own currency.
 
+Reports that differ only in one breakdown are single tools with a selector parameter, such as `get_performance_breakdown` (`dimension`) or `get_auction_insights` (`level`). The former one-dimension tools (`get_age_performance`, `get_gender_performance`, `get_device_performance`, `get_hourly_performance`, `get_day_of_week_performance`, `get_network_performance`, `get_monthly_trends`, `get_geographic_performance`, `get_user_location_performance`, `get_expanded_landing_page_performance`, `get_campaign_audience_performance`, `get_ad_group_audience_performance`, `get_auction_insights_by_campaign`, `get_auction_insights_by_keyword`, `get_conversions_by_campaign`, `get_conversion_by_action`, `get_campaign_bid_strategy_details`) are no longer listed but still answer when called by name, with the same output.
+
 **Generic / custom**
 
 | Tool | Title | What it does | Access |
@@ -281,60 +283,48 @@ Every tool carries a human title and MCP annotations (`readOnlyHint`, `destructi
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_geographic_performance` | Get Geographic Performance | Performance by country where ads were shown | read |
-| `get_user_location_performance` | Get User Location Performance | Performance by the user's physical location | read |
 | `get_location_targets` | Get Location Targets | Targeted and excluded locations per campaign | read |
 
 **Demographics and devices**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_device_performance` | Get Device Performance | Desktop, mobile and tablet | read |
-| `get_age_performance` | Get Age Performance | Performance by age range | read |
-| `get_gender_performance` | Get Gender Performance | Performance by gender | read |
+| `get_performance_breakdown` | Get Performance Breakdown | Metrics by one `dimension`: age, gender, device, hour, day of week, network, month, country or user location | read |
 
 **Time**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_hourly_performance` | Get Hourly Performance | Performance by hour of day (for ad scheduling) | read |
-| `get_day_of_week_performance` | Get Day of Week Performance | Performance by day of week | read |
-| `get_monthly_trends` | Get Monthly Trends | Monthly totals over the last N months | read |
 
 **Conversions**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
 | `get_conversion_actions` | Get Conversion Actions | Conversion actions with type, category, status and counting | read |
-| `get_conversions_by_campaign` | Get Conversions by Campaign | Conversions, conversion value and cost per conversion by campaign | read |
-| `get_conversion_by_action` | Get Conversions by Action | Conversions by conversion action | read |
+| `get_conversions` | Get Conversions | Conversions, value and cost per conversion by campaign or by conversion action (`group_by`) | read |
 
 **Bidding**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
 | `get_bidding_strategies` | Get Bidding Strategies | Portfolio bid strategies in the account | read |
-| `get_campaign_bid_strategy_details` | Get Campaign Bid Strategy Details | Bid strategy type and targets per campaign | read |
 
 **Landing pages**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_landing_page_performance` | Get Landing Page Performance | Clicks, conversions and cost by landing page | read |
-| `get_expanded_landing_page_performance` | Get Expanded Landing Page Performance | The same by full final URL, parameters included | read |
+| `get_landing_page_performance` | Get Landing Page Performance | Landing pages by final URL or by expanded URL with parameters (`url_type`) | read |
 
 **Audiences**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_campaign_audience_performance` | Get Campaign Audience Performance | Audience segments at campaign level | read |
-| `get_ad_group_audience_performance` | Get Ad Group Audience Performance | Audience segments at ad group level | read |
+| `get_audience_performance` | Get Audience Performance | Audience segments at campaign or ad group level (`level`) | read |
 
 **Networks, history, recommendations, labels**
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_network_performance` | Get Network Performance | Performance by network (Search, search partners, Display and others) | read |
 | `get_change_history` | Get Change History | Recent changes in the account | read |
 | `get_recommendations` | Get Recommendations | Google's recommendations for the account | read |
 | `get_labels` | Get Labels | Labels in the account | read |
@@ -343,8 +333,7 @@ Every tool carries a human title and MCP annotations (`readOnlyHint`, `destructi
 
 | Tool | Title | What it does | Access |
 |---|---|---|---|
-| `get_auction_insights_by_campaign` | Get Auction Insights by Campaign | Competitor domains per campaign: impression share, overlap rate, position-above rate | read |
-| `get_auction_insights_by_keyword` | Get Auction Insights by Keyword | Which competitors appear for each keyword | read |
+| `get_auction_insights` | Get Auction Insights | Auction Insights per campaign or per keyword (`level`) | read |
 | `get_top_competitors` | Get Top Competitors | Competitors across all campaigns, ranked by impression share | read |
 
 **Write tools** (two-step confirm)
@@ -369,7 +358,7 @@ Every tool carries a human title and MCP annotations (`readOnlyHint`, `destructi
 | `check_ai_visibility` | Check AI Visibility (ChatGPT) | The [free AI visibility check](#free-ai-visibility-check-hosted-connector): mention rate, position, citations, competitors and sources in ChatGPT answers | read |
 | `get_professional_help` | Get Professional Help | Contact options for hands-on Google Ads help; used only when you ask for it | read |
 
-**Counts:** hosted connector 62 tools (52 read, 10 write; 2 of the read tools are the hosted extras). This repository: 60 tools (50 read, 10 write).
+**Counts:** hosted connector 49 tools (39 read, 10 write; 2 of the read tools are the hosted extras). This repository: 47 tools (37 read, 10 write).
 
 ## Write tools and safety
 
@@ -408,7 +397,7 @@ Limits on top of that:
 |---|---|---|
 | Setup | Paste a URL, sign in with Google | Your own Google Cloud project, OAuth client, Google Ads developer token and HTTPS server |
 | Cost | Free | Free (MIT); you pay for your own hosting |
-| Tools | 62 (52 read, 10 write) | 60 (50 read, 10 write) |
+| Tools | 49 (39 read, 10 write) | 47 (37 read, 10 write) |
 | Free AI visibility check (`check_ai_visibility`) | Yes | No |
 | `get_professional_help` | Yes | No |
 | Two-step writes, limits, change log, MCC routing | Yes | Yes |
@@ -475,7 +464,7 @@ tests/        annotation checks
 
 ## Run locally over stdio (Docker or Python)
 
-For MCP clients that start a local process instead of connecting to a URL. This mode has no OAuth server and no web host: it uses one Google account, given as a refresh token. Without any Google settings the server still starts and lists its 60 tools, so you can inspect it first.
+For MCP clients that start a local process instead of connecting to a URL. This mode has no OAuth server and no web host: it uses one Google account, given as a refresh token. Without any Google settings the server still starts and lists its 47 tools, so you can inspect it first.
 
 ```bash
 docker build -t google-ads-mcp .
@@ -547,8 +536,8 @@ Remove the connector in your AI client and revoke access at [Google Account perm
 
 ## Related servers
 
-- [**google-search-console-mcp**](https://github.com/yusofansari/google-search-console-mcp): Google Search Console MCP server with Google AI Overviews data. Hosted connectors `https://saveyourclicks.com/mcp/gsc?via=github` (45 tools, read-only) and `https://saveyourclicks.com/mcp/gsc-full?via=github` (47 tools, with sitemap and property changes).
-- [**google-analytics-mcp**](https://github.com/yusofansari/google-analytics-mcp): Google Analytics 4 MCP server. Hosted connector `https://saveyourclicks.com/mcp/ga4?via=github` (46 tools, read-only).
+- [**google-search-console-mcp**](https://github.com/yusofansari/google-search-console-mcp): Google Search Console MCP server with Google AI Overviews data. Hosted connectors `https://saveyourclicks.com/mcp/gsc?via=github` (36 tools, read-only) and `https://saveyourclicks.com/mcp/gsc-full?via=github` (38 tools, with sitemap and property changes).
+- [**google-analytics-mcp**](https://github.com/yusofansari/google-analytics-mcp): Google Analytics 4 MCP server. Hosted connector `https://saveyourclicks.com/mcp/ga4?via=github` (27 tools, read-only).
 
 ## License
 
