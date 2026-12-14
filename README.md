@@ -48,7 +48,7 @@ Paste this URL into your AI client:
 
 It uses Streamable HTTP and OAuth 2.1 with dynamic client registration, so every client below only needs the URL; the first connection opens Google sign-in, where you pick the Google account that has access to your Google Ads accounts. The examples use the server name `saveyourclicks-gads`.
 
-> **Google sign-in note:** Google's review of the Google Ads scope for this connector is still pending. Until it is finished, Google shows an "unverified app" screen at sign-in: choose **Advanced**, then continue to SaveYourClicks. Google offers no read-only scope for Google Ads, so the connector asks for `adwords`; changes still happen only through the write tools, after your confirmation.
+> **Google sign-in note:** Google has verified this connector's use of the Google Ads scope, so sign-in shows Google's usual consent screen. Google offers no read-only scope for Google Ads, so the connector asks for `adwords`; changes still happen only through the write tools, after your confirmation.
 
 ### Claude (claude.ai, Claude Desktop, Claude mobile)
 
@@ -402,7 +402,7 @@ Limits on top of that:
 | `get_professional_help` | Yes | No |
 | Two-step writes, limits, change log, MCC routing | Yes | Yes |
 | Developer token | Provided | Your own (Basic access or higher for real accounts) |
-| Google OAuth app | Run by SaveYourClicks (Google's review of `adwords` pending) | Your own (needs Google's verification for public use) |
+| Google OAuth app | Run by SaveYourClicks (verified by Google for `adwords`) | Your own (needs Google's verification for public use) |
 | Updates | Automatic | `git pull` |
 
 Also left out of the open-source copy: the optional opt-in emails and the "Connected" page after sign-in (the server sends you straight back to your AI client instead). They load only when their files exist (`shared/optional.py`), so the core server runs without them.
@@ -507,8 +507,8 @@ This server is listed on [Glama](https://glama.ai/mcp/servers/yusofansari/google
 **Is it really free?**
 Yes. The hosted connector and the AI visibility check cost nothing, and the code is MIT-licensed. You do not need your own developer token for the hosted connector. Your AI client may limit custom connectors by plan (for example one custom connector on the Claude Free plan).
 
-**Why does Google show an "unverified app" screen?**
-`adwords` is a sensitive scope, and Google's review of it for this connector is still pending. Until it is finished, choose **Advanced**, then continue to SaveYourClicks.
+**Does Google show an "unverified app" screen?**
+Not for the hosted connector: Google has finished its review of the `adwords` scope for it, so sign-in shows Google's usual consent screen. If you run your own copy, your own OAuth app needs Google's verification before the public can use it.
 
 **Can the AI change my campaigns without asking?**
 No. Only the 10 write tools can change anything, and each one first returns a preview that Google has validated. The change happens only after you say yes, within the limits above. Reports, GAQL queries and every other tool are read-only.
