@@ -6,6 +6,7 @@ Uses per-user OAuth credentials via MCP OAuth 2.0 flow.
 import sys, os  # noqa: E401
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import re
 from datetime import datetime, timedelta
 from mcp.server.fastmcp import FastMCP
 
@@ -513,7 +514,10 @@ def get_campaign_by_type(
     Leave empty to see all with their types.
     """
     where = "campaign.status != 'REMOVED'"
+    channel_type = (channel_type or "").strip().upper()
     if channel_type:
+        if not re.fullmatch(r"[A-Z_]+", channel_type):
+            raise ValueError("channel_type must be a channel type such as SEARCH, DISPLAY or PERFORMANCE_MAX.")
         where += f" AND campaign.advertising_channel_type = '{channel_type}'"
 
     q = f"""
@@ -2594,9 +2598,13 @@ def get_recommendations(
     Get Google Ads recommendations for the account.
     Includes recommendation type and associated campaign info.
     """
-    where = ["recommendation.resource_name IS NOT NULL"]
+    where = ""
     if campaign_id:
-        where.append(f"recommendation.campaign = 'customers/{(customer_id or '').replace('-','')}/campaigns/{campaign_id}'")
+        campaign_id = str(campaign_id).strip()
+        if not campaign_id.isdigit():
+            raise ValueError("campaign_id must be a numeric campaign ID (see list_campaigns).")
+        cid = (customer_id or "").replace("-", "")
+        where = f"WHERE recommendation.campaign = 'customers/{cid}/campaigns/{campaign_id}'"
 
     q = f"""
         SELECT
@@ -2605,7 +2613,8 @@ def get_recommendations(
             recommendation.campaign,
             recommendation.impact
         FROM recommendation
-        LIMIT {limit}
+        {where}
+        LIMIT {int(limit)}
     """
     rows = []
     for row in _query(q, customer_id or None):

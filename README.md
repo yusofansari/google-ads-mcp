@@ -326,8 +326,8 @@ Reports that differ only in one breakdown are single tools with a selector param
 | Tool | Title | What it does | Access |
 |---|---|---|---|
 | `get_change_history` | Get Change History | Recent changes in the account | read |
-| `get_recommendations` | Get Recommendations | Google's recommendations for the account | read |
-| `get_labels` | Get Labels | Labels in the account | read |
+| `get_recommendations` | Get Recommendations | Google's open optimization recommendations with their estimated impact; optional campaign filter | read |
+| `get_labels` | Get Labels | Enabled labels (ID and name) used to organize campaigns, ad groups, ads and keywords | read |
 
 **Auction Insights (competitors)**
 
